@@ -1,9 +1,6 @@
 # Nook
 
-A bar drawer for Omarchy, for when too many plugins have cluttered your bar.
-Collapse the ones you rarely touch into a tray that opens below the bar rather
-than along it, so nothing on the bar gets covered or moved. Drag widgets in and
-out.
+A drop-down bar drawer for Omarchy, for when too many plugins have cluttered your bar. Move plugins you rarely touch into a tray that opens below the bar rather than along it, so nothing on the bar gets covered or shifted.
 
 ![Nook open, with several widgets in the tray](preview.png)
 
@@ -20,38 +17,28 @@ omarchy plugin update io.github.katsari.nook
 omarchy restart shell
 ```
 
-The restart is needed because a rescan does not replace a plugin's
-already-compiled code. The same applies after editing Nook's code by hand.
+A shell restart is required because plugin rescans do not reload already-compiled QML (same after manual edits).
 
 ## Usage
 
-Hover the chevron to open the tray. Click it to pin the tray open, and click
-again to put it away. Click a widget inside to use it as you would on the bar.
+- **Open / pin:** Hover the chevron to open the tray, or click it to pin/unpin.
+- **Organize:** Drag widgets from the bar onto the chevron (or into the open tray) to add them, drag inside the tray to reorder, and drag back onto the bar to remove.
 
-Drag a widget off the bar onto the chevron to file it away, drag one inside the
-tray to reorder it, and drag one out to put it back on the bar. A caret marks
-where it will land. A press too short to become a drag stays a click.
-
-Every move rewrites `~/.config/omarchy/shell.json`.
+Every move updates `~/.config/omarchy/shell.json`.
 
 ## Settings
 
-Settings live on Nook's `bar.layout` entry in `~/.config/omarchy/shell.json`.
+Configured on Nook's `bar.layout` entry in `~/.config/omarchy/shell.json`:
 
-| Key        | Default   | Meaning                                                         |
-| ---------- | --------- | --------------------------------------------------------------- |
-| `items`    | `[]`      | The widgets inside, as layout entries                           |
-| `trigger`  | `"hover"` | `"hover"` opens on pointer-over; anything else means click-only |
-| `duration` | `180`     | Reveal animation, in milliseconds                               |
+| Key        | Default   | Description                                                    |
+| ---------- | --------- | -------------------------------------------------------------- |
+| `items`    | `[]`      | Hosted widgets, as standard bar layout entries                 |
+| `trigger`  | `"hover"` | `"hover"` opens on pointer-over; any other value is click-only |
+| `duration` | `180`     | Open/close animation duration in ms                            |
 
-The tray's layer surface is named `nook`, for Hyprland layer rules.
+The tray's Wayland layer surface is named `nook` (for Hyprland layer rules).
 
-Custom modules work too. An entry with `exec` runs its command on an interval
-and shows the output, the same as on the bar; one with `source` loads that QML
-file. Neither is a plugin, so neither needs a `plugins[]` entry.
-
-Each item takes the same shape as a bar layout entry, so per-widget settings go
-on the item:
+Per-widget settings go directly on each item:
 
 ```json
 {
@@ -64,26 +51,19 @@ on the item:
 }
 ```
 
-Editing `items` by hand needs a second step: add each widget to the top-level
-`plugins[]` array as well, or it stays disabled and never renders. Dragging
-does both for you.
+Custom `exec` and `source` modules work just like on the bar. If you add a plugin to `items` by hand, also add it to top-level `plugins[]` in `shell.json` so Omarchy enables it (dragging does both).
 
 ## Commands
 
-```bash
+```sh
 omarchy-shell io.github.katsari.nook toggle            # also: open, close
 omarchy-shell io.github.katsari.nook absorb <id>       # move a widget in
-omarchy-shell io.github.katsari.nook eject <id>        # put one back on the bar
+omarchy-shell io.github.katsari.nook eject <id>        # move a widget back out
 omarchy-shell io.github.katsari.nook reorder <from> <to>
-omarchy-shell io.github.katsari.nook status            # what it thinks it is doing
+omarchy-shell io.github.katsari.nook status            # inspect drawer state
 ```
 
-`reorder` takes positions among the widgets the tray draws, counting from
-zero. `to` is an insertion index measured before the move, so `reorder 0 3`
-puts the first widget third.
-
-Read `status` when a gesture misbehaves: it separates a wrong state from a
-pointer that never arrived.
+`reorder` uses 0-based positions among visible items, with `to` measured before the move (e.g. `reorder 0 3` moves the first item to the third slot).
 
 ## Tests
 
@@ -91,27 +71,7 @@ pointer that never arrived.
 tests/all.sh
 ```
 
-GitHub Actions runs the node tests and the source checks on every push. The
-lint and harness legs need the omarchy shell source and a Wayland session, so
-they skip themselves there and only run locally.
-
-`tests/layoutmodel.test.js` runs every shell.json edit in `LayoutModel.js`
-under node. `tests/qml.test.sh` lints `BarWidget.qml`, checks that the QML and
-the library agree, and loads the real widget in a throwaway quickshell
-instance against a mock bar to drive absorb, reorder, eject, and both
-reconcile paths end to end.
-
-`tests/drag.test.py` drives the real pointer, so it is opt-in:
-
-```sh
-tests/all.sh --drag
-```
-
-It drags a widget off the bar into the drawer, hovers the chevron and checks
-the widget is actually drawn below the bar, then drags it back out. It takes
-over the mouse for about twenty seconds. Build the pointer once with
-`tests/tools/vptr/build.sh`. `shell.json` is snapshotted first and restored at
-the end, pass or fail.
+Runs `tests/layoutmodel.test.js` (Node), `tests/qml.test.sh` (`qmllint`, source checks, and a Quickshell harness), and `omarchy plugin validate`. Pass `--drag` to also run the opt-in pointer drag test (`tests/drag.test.py`; build the virtual pointer once with `tests/tools/vptr/build.sh`).
 
 ## Remove
 
@@ -119,31 +79,13 @@ the end, pass or fail.
 omarchy plugin remove io.github.katsari.nook
 ```
 
-Whatever the tray held stays in `items` on that entry, so removing Nook while
-it is full leaves those widgets off your bar. Drag them out first, or `eject`
-each one.
+Drag widgets out (or `eject` them) first, otherwise they stay off your bar.
 
 ## Known limits
 
-Built for Omarchy 4.0.3. Beyond the widget contract every plugin uses, Nook
-reaches into the bar's widget registry, its slot and click-target
-bookkeeping, and its drag state. No plugin API covers those. 4.0.3 stopped
-handing third-party widgets the real bar, so Nook now adopts it from a
-first-party widget on the same bar; on a bar without any first-party widget
-it sits inert. A future update can break it again.
+Tested on Omarchy 4.6.1. Nook uses internal bar APIs (widget registry, slots, click targets, drag state) recovered from a first-party widget on the same bar, so it sits inert without any first-party widgets and may need updates after future Omarchy releases.
 
-- **One Nook per bar.** The manifest sets `allowMultiple` false, so the bar
-  will not add a second. A hand-written one would still load, and both would
-  write to the first entry they find.
-- **Bottom and right bars can misroute a bar click.** `Bar.moduleClickTargetAt`
-  maps a click into every registered target's geometry without checking which
-  window the target is in, and on those two edges the tray overlaps the bar's
-  coordinate range. The chevron is covered; other bar widgets are not.
-- **The bar's own tooling does not see inside the tray.** `omarchy bar set`,
-  `omarchy bar move` and `omarchy-shell shell listPlugins` all read
-  `bar.layout`, so a hosted widget reads as absent, and `listPlugins` reports
-  it disabled. Eject it to configure it from the command line.
-- **Panel numbers skip hosted widgets.** `omarchy-shell shell togglePanelAt`
-  counts the panels visible in a bar section, so the tray's contents are not
-  in the count. Toggling a panel by id works: `omarchy-shell shell summon
-<id>` opens the tray and its panel with it.
+- **One Nook per bar.** `allowMultiple` is `false`; duplicate entries conflict on writes.
+- **Bottom and right bars can misroute clicks.** Omarchy's click-target lookup does not filter by window, and on those edges the tray overlaps the bar's coordinates.
+- **Bar CLI tools cannot see inside Nook.** `omarchy bar set/move` and `omarchy-shell shell listPlugins` only read top-level `bar.layout`. Eject a widget to configure it from the CLI.
+- **Panel index hotkeys skip hosted widgets.** `togglePanelAt` only counts panels on the bar. Summoning by id (`omarchy-shell shell summon <id>`) opens the tray and panel together.
