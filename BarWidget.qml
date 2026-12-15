@@ -185,7 +185,7 @@ BarWidget {
 
   property real revealProgress: expanded && entries.length > 0 ? 1 : 0
   Behavior on revealProgress {
-    NumberAnimation { duration: root.animationDuration; easing.type: Easing.OutCubic }
+    NumberAnimation { duration: Style.duration(root.animationDuration); easing.type: Easing.OutCubic }
   }
   readonly property bool revealed: revealProgress > 0.99
 
@@ -278,9 +278,47 @@ BarWidget {
   }
 
 
+  ListModel { id: entriesModel }
+
+  // Diff-sync into a ListModel so reordering, absorbing, or ejecting moves/adds/removes
+  // only the affected delegate instead of destroying and reloading every hosted widget.
+  function syncEntriesModel() {
+    var next = entries
+    for (var i = entriesModel.count - 1; i >= 0; i--) {
+      var id = entriesModel.get(i).entryId
+      var keep = false
+      for (var j = 0; j < next.length; j++) {
+        if (next[j].id === id) { keep = true; break }
+      }
+      if (!keep) entriesModel.remove(i, 1)
+    }
+    for (var k = 0; k < next.length; k++) {
+      var item = next[k]
+      var json = JSON.stringify(item)
+      var found = -1
+      for (var m = k; m < entriesModel.count; m++) {
+        if (entriesModel.get(m).entryId === item.id) { found = m; break }
+      }
+      if (found === -1) {
+        entriesModel.insert(k, { entryId: item.id, entryJson: json })
+      } else {
+        if (found !== k) entriesModel.move(found, k, 1)
+        if (entriesModel.get(k).entryJson !== json)
+          entriesModel.setProperty(k, "entryJson", json)
+      }
+    }
+    while (entriesModel.count > next.length)
+      entriesModel.remove(entriesModel.count - 1, 1)
+    if (cells.length > next.length) cells = cells.slice(0, next.length)
+  }
+
   property var cells: []
 
-  onEntriesChanged: cells = []
+  onEntriesChanged: syncEntriesModel()
+  Component.onCompleted: {
+    syncEntriesModel()
+    if (missingIds.length > 0 || strandedIds.length > 0) reconcileTimer.restart()
+  }
 
   function setCell(index, cell) {
     var next = cells.slice()
@@ -405,7 +443,11 @@ BarWidget {
       root.armedId = ""
       root.armedIndex = -1
       root.caretIndex = -1
-      if (id) root.absorb(id, index)
+      if (id) {
+        root.hoverGrace = true
+        hoverGraceTimer.restart()
+        root.absorb(id, index)
+      }
     }
   }
 
@@ -454,8 +496,13 @@ BarWidget {
     cancelChildDrag()
     if (!entry) return
 
-    if (outside) eject(entry.id)
-    else if (caret >= 0) reorder(from, caret)
+    if (outside) {
+      eject(entry.id)
+    } else if (caret >= 0) {
+      hoverGrace = true
+      hoverGraceTimer.restart()
+      reorder(from, caret)
+    }
   }
 
   function cancelChildDrag() {
@@ -522,7 +569,6 @@ BarWidget {
     reconcileTimer.restart()
   }
   onStrandedIdsChanged: if (strandedIds.length > 0) reconcileTimer.restart()
-  Component.onCompleted: if (missingIds.length > 0 || strandedIds.length > 0) reconcileTimer.restart()
 
   Timer {
     id: reconcileTimer
@@ -697,11 +743,11 @@ BarWidget {
           anchors.verticalCenter: parent.verticalCenter
 
           Repeater {
-            model: root.vertical ? [] : root.entries
+            model: root.vertical ? 0 : entriesModel
             DrawerItem {
-              required property var modelData
+              required property string entryJson
               required property int index
-              entry: modelData
+              entry: JSON.parse(entryJson)
               position: index
             }
           }
@@ -715,19 +761,30 @@ BarWidget {
           anchors.horizontalCenter: parent.horizontalCenter
 
           Repeater {
-            model: root.vertical ? root.entries : []
+            model: root.vertical ? entriesModel : 0
             DrawerItem {
-              required property var modelData
+              required property string entryJson
               required property int index
-              entry: modelData
+              entry: JSON.parse(entryJson)
               position: index
             }
           }
         }
 
         Rectangle {
-          readonly property var target: root.caretIndex >= 0 && root.caretIndex < root.cells.length
-            ? root.cells[root.caretIndex] : null
+          id: caretBar
+          // Hold the last valid index while fading out so `target === null` does
+          // not snap the caret to the trailing edge on release.
+          property int lastIndex: 0
+          readonly property int displayIndex: root.caretIndex >= 0 ? root.caretIndex : lastIndex
+          Connections {
+            target: root
+            function onCaretIndexChanged() {
+              if (root.caretIndex >= 0) caretBar.lastIndex = root.caretIndex
+            }
+          }
+          readonly property var target: displayIndex >= 0 && displayIndex < root.cells.length
+            ? root.cells[displayIndex] : null
           readonly property var trailing: root.cells.length > 0 ? root.cells[root.cells.length - 1] : null
           readonly property var anchorCell: target ? target : trailing
           readonly property bool atEnd: target === null
@@ -751,9 +808,9 @@ BarWidget {
             return Math.round(point.y + (atEnd ? anchorCell.height : 0) - height / 2)
           }
 
-          Behavior on x { NumberAnimation { duration: 90; easing.type: Easing.OutCubic } }
-          Behavior on y { NumberAnimation { duration: 90; easing.type: Easing.OutCubic } }
-          Behavior on opacity { NumberAnimation { duration: 90 } }
+          Behavior on x { NumberAnimation { duration: Style.duration(90); easing.type: Easing.OutCubic } }
+          Behavior on y { NumberAnimation { duration: Style.duration(90); easing.type: Easing.OutCubic } }
+          Behavior on opacity { NumberAnimation { duration: Style.duration(90) } }
         }
 
         Repeater {
@@ -783,7 +840,7 @@ BarWidget {
               GradientStop { position: 1; color: leading ? "transparent" : cardBackground }
             }
 
-            Behavior on opacity { NumberAnimation { duration: 120 } }
+            Behavior on opacity { NumberAnimation { duration: Style.duration(120) } }
           }
         }
       }
@@ -946,7 +1003,7 @@ BarWidget {
         Qt.callLater(function() { cell.paintForTheCard(cell.childItem) })
       }
 
-      Behavior on opacity { NumberAnimation { duration: 90 } }
+      Behavior on opacity { NumberAnimation { duration: Style.duration(90) } }
     }
 
     // Marks a child whose plugin is disabled.
@@ -1027,7 +1084,7 @@ BarWidget {
       z: 50
 
       Behavior on opacity {
-        NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+        NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic }
       }
     }
 
