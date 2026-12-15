@@ -962,8 +962,11 @@ BarWidget {
     }
 
     // Lets the host's id-to-widget lookups find a child that owns no layout entry.
+    // Parented to root (in the bar window) so slotWindow() resolves this monitor's
+    // screen even while the drawer strip is hidden.
     Item {
       id: proxySlot
+      parent: root
       visible: false
       width: 0
       height: 0
