@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "LayoutModel.js" as Layout
 
@@ -95,9 +96,9 @@ BarWidget {
   // A transparent bar picks barForeground to contrast with the wallpaper, not
   // with this card, so the card stays on the theme and hosted widgets are
   // repainted to match it.
-  readonly property color cardBackground: (resolvedBar || bar) ? (resolvedBar || bar).background : Color.background
+  readonly property color cardBackground: (resolvedBar || bar) ? (resolvedBar || bar).background : Commons.Color.background
   readonly property color hostedForeground: resolvedBar && resolvedBar.themeForeground !== undefined
-    ? resolvedBar.themeForeground : Color.foreground
+    ? resolvedBar.themeForeground : Commons.Color.foreground
 
   // The bar owns the rules for what counts as a custom module, so ask it.
   function customTypeOf(entry) {
@@ -616,7 +617,7 @@ BarWidget {
       return root.expanded ? back : away
     }
     active: root.dropHovered || root.expanded
-    activeColor: Color.accent          // `active` defaults to bar.urgent, kept for urgency
+    activeColor: Commons.Color.accent          // `active` defaults to bar.urgent, kept for urgency
     tooltipText: root.entries.length === 0
       ? "Nook (empty)"
       : "Nook (" + root.entries.length + ")"
@@ -724,8 +725,8 @@ BarWidget {
       BorderSurface {
         anchors.fill: parent
         color: root.cardBackground
-        borderSpec: Border.localOrSurfaceSpec("popups", "border", Color.popups.border,
-          Color.popups.border, Math.max(1, Style.space(2)))
+        borderSpec: Border.localOrSurfaceSpec("popups", "border", Commons.Color.popups.border,
+          Commons.Color.popups.border, Math.max(1, Style.space(2)))
         radius: Style.cornerRadius
       }
 
@@ -791,7 +792,7 @@ BarWidget {
 
           visible: opacity > 0
           opacity: root.caretIndex >= 0 && anchorCell ? 0.9 : 0
-          color: Color.accent
+          color: Commons.Color.accent
           radius: Math.min(width, height) / 2
           width: root.vertical ? (anchorCell ? anchorCell.width : 0) : Style.spacing.xs
           height: root.vertical ? Style.spacing.xs : (anchorCell ? anchorCell.height : 0)
@@ -1014,7 +1015,7 @@ BarWidget {
       text: ""
       font.family: cell.host ? cell.host.fontFamily : Style.font.family
       font.pixelSize: Style.font.body
-      color: cell.host ? cell.host.barForeground : Color.foreground
+      color: cell.host ? cell.host.barForeground : Commons.Color.foreground
       opacity: 0.4
     }
 
@@ -1074,7 +1075,7 @@ BarWidget {
 
       visible: opacity > 0
       opacity: cell.childOpen && !cell.dragSource ? 0.9 : 0
-      color: Color.accent
+      color: Commons.Color.accent
       radius: Math.min(width, height) / 2
       width: alongBar ? Math.max(Style.space(10), Math.round(cell.width * 0.55)) : Style.space(2)
       height: alongBar ? Style.space(2) : Math.max(Style.space(10), Math.round(cell.height * 0.55))
