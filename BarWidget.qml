@@ -34,6 +34,8 @@ BarWidget {
   // registry change, hence onBarChanged.
   readonly property bool facadeBar: bar !== null && bar !== undefined
     && !("barWidgetRegistry" in bar)
+  property var adoptedBar: null
+  readonly property var resolvedBar: !facadeBar ? bar : adoptedBar
 
   function findHostBar(item) {
     if (!item) return null
@@ -51,7 +53,10 @@ BarWidget {
   function adoptHostBar() {
     if (!facadeBar) return
     var found = findHostBar(barWindow ? barWindow.contentItem : null)
-    if (found) bar = found
+    if (found) {
+      adoptedBar = found
+      bar = found
+    }
   }
 
   onBarChanged: {
@@ -72,8 +77,8 @@ BarWidget {
     }
   }
 
-  readonly property var widgetRegistry: bar && bar.barWidgetRegistry ? bar.barWidgetRegistry.widgets : ({})
-  readonly property var pluginRegistry: bar && bar.shell ? bar.shell.pluginRegistry : null
+  readonly property var widgetRegistry: resolvedBar && resolvedBar.barWidgetRegistry ? resolvedBar.barWidgetRegistry.widgets : ({})
+  readonly property var pluginRegistry: resolvedBar && resolvedBar.shell ? resolvedBar.shell.pluginRegistry : null
 
   readonly property var missingIds: {
     var registry = root.pluginRegistry
@@ -85,24 +90,24 @@ BarWidget {
       root.widgetRegistry, root.moduleName, registry ? registry.scanning : false)
   }
 
-  readonly property var shellConfig: bar && bar.shell ? bar.shell.shellConfig : null
+  readonly property var shellConfig: resolvedBar && resolvedBar.shell ? resolvedBar.shell.shellConfig : null
 
   // A transparent bar picks barForeground to contrast with the wallpaper, not
   // with this card, so the card stays on the theme and hosted widgets are
   // repainted to match it.
-  readonly property color cardBackground: bar ? bar.background : Color.background
-  readonly property color hostedForeground: bar && bar.themeForeground !== undefined
-    ? bar.themeForeground : Color.foreground
+  readonly property color cardBackground: (resolvedBar || bar) ? (resolvedBar || bar).background : Color.background
+  readonly property color hostedForeground: resolvedBar && resolvedBar.themeForeground !== undefined
+    ? resolvedBar.themeForeground : Color.foreground
 
   // The bar owns the rules for what counts as a custom module, so ask it.
   function customTypeOf(entry) {
-    if (!bar || typeof bar.customModuleType !== "function") return ""
-    return String(bar.customModuleType(entry) || "")
+    if (!resolvedBar || typeof resolvedBar.customModuleType !== "function") return ""
+    return String(resolvedBar.customModuleType(entry) || "")
   }
 
   function customSourceOf(entry) {
-    if (!bar || typeof bar.customModuleSource !== "function") return ""
-    return String(bar.customModuleSource(entry) || "")
+    if (!resolvedBar || typeof resolvedBar.customModuleSource !== "function") return ""
+    return String(resolvedBar.customModuleSource(entry) || "")
   }
 
   // A plugin that also ships a service reads plugins[] itself.
@@ -126,7 +131,7 @@ BarWidget {
   }
 
   readonly property var ownSlot: {
-    var slots = bar && bar.moduleSlots ? bar.moduleSlots : []
+    var slots = resolvedBar && resolvedBar.moduleSlots ? resolvedBar.moduleSlots : []
     for (var i = 0; i < slots.length; i++) {
       if (slots[i] && slots[i].activeItem === root) return slots[i]
     }
@@ -308,19 +313,19 @@ BarWidget {
   // Bar.qml commits its own reorder and knows nothing about drawers, so a drop
   // here would only park the entry beside the chevron.
 
-  readonly property bool dragActive: bar && "barDragSource" in bar
-    && bar.barDragSource !== null
-    && bar.barDragSource !== ownSlot && !draggingChild
+  readonly property bool dragActive: resolvedBar && "barDragSource" in resolvedBar
+    && resolvedBar.barDragSource !== null
+    && resolvedBar.barDragSource !== ownSlot && !draggingChild
   // Without this both monitors' drawers would light up.
-  readonly property bool dragInThisWindow: dragActive && !!bar.barDragWindow
-    && barWindow === bar.barDragWindow
+  readonly property bool dragInThisWindow: dragActive && !!resolvedBar.barDragWindow
+    && barWindow === resolvedBar.barDragWindow
   readonly property point dragPoint: dragInThisWindow
-    ? root.mapFromItem(null, bar.barDragSceneX, bar.barDragSceneY) : Qt.point(-1, -1)
+    ? root.mapFromItem(null, resolvedBar.barDragSceneX, resolvedBar.barDragSceneY) : Qt.point(-1, -1)
   readonly property bool dropOnChevron: dragInThisWindow
     && dragPoint.x >= 0 && dragPoint.x <= width
     && dragPoint.y >= 0 && dragPoint.y <= height
   readonly property bool dropOnCard: dragInThisWindow && revealProgress > 0.01
-    && withinCard(bar.barDragSceneX, bar.barDragSceneY)
+    && withinCard(resolvedBar.barDragSceneX, resolvedBar.barDragSceneY)
   readonly property bool dropHovered: dropOnChevron || dropOnCard
 
   // Across the bar axis, anything past the bar's thickness is over the strip.
@@ -339,10 +344,12 @@ BarWidget {
   property int armedIndex: -1
 
   onDropHoveredChanged: {
-    if (!bar) return
+    if (!resolvedBar) return
     if (dropHovered) {
       armedId = dragSourceId()
-    } else if (bar.barDragSource) {
+      if ("barDragRemoveArmed" in resolvedBar && resolvedBar.barDragRemoveArmed)
+        resolvedBar.barDragRemoveArmed = false
+    } else if (resolvedBar.barDragSource) {
       armedId = ""                                // pointer left again, still dragging
       armedIndex = -1
       caretIndex = -1
@@ -352,13 +359,13 @@ BarWidget {
   // Over the card the pointer has left the bar window, so `barDragTarget` never
   // changes and the handler watching it never fires.
   onDragPointChanged: {
-    if (!dropOnCard || !bar) return
-    armedIndex = insertionIndexAt(vertical ? bar.barDragSceneY : bar.barDragSceneX)
+    if (!dropOnCard || !resolvedBar) return
+    armedIndex = insertionIndexAt(vertical ? resolvedBar.barDragSceneY : resolvedBar.barDragSceneX)
     caretIndex = armedIndex
   }
 
   function dragSourceId() {
-    var source = bar ? bar.barDragSource : null
+    var source = resolvedBar ? resolvedBar.barDragSource : null
     var id = source ? String(source.moduleName || "") : ""
     // Never swallow this drawer, or a second drawer that shares its id.
     if (!id || id === moduleName) return ""
@@ -366,7 +373,15 @@ BarWidget {
   }
 
   Connections {
-    target: root.bar && "barDragSource" in root.bar ? root.bar : null
+    target: root.resolvedBar && "barDragSource" in root.resolvedBar ? root.resolvedBar : null
+    ignoreUnknownSignals: true
+
+    // Dragging onto the open card moves past the bar's remove threshold; disarm
+    // it while over the drawer so release absorbs instead of removing.
+    function onBarDragRemoveArmedChanged() {
+      if (root.dropHovered && root.resolvedBar && root.resolvedBar.barDragRemoveArmed)
+        root.resolvedBar.barDragRemoveArmed = false
+    }
 
     // Null the bar's target so its release is a no-op. ModuleSlot.onReleased reads
     // it into a local before clearBarDrag(), and the bar's write is synchronous:
@@ -374,17 +389,17 @@ BarWidget {
     // included. Watches the target rather than the pointer because Bar.qml sets
     // barDragSceneX first and the target a few lines later.
     function onBarDragTargetChanged() {
-      if (!root.dropHovered || !root.bar || root.bar.barDragTarget === null) return
+      if (!root.dropHovered || !root.resolvedBar || root.resolvedBar.barDragTarget === null) return
       root.armedIndex = root.dropOnCard
-        ? root.insertionIndexAt(root.vertical ? root.bar.barDragSceneY : root.bar.barDragSceneX)
+        ? root.insertionIndexAt(root.vertical ? root.resolvedBar.barDragSceneY : root.resolvedBar.barDragSceneX)
         : -1
       root.caretIndex = root.armedIndex
-      root.bar.barDragTarget = null            // re-enters, and returns at the null check
+      root.resolvedBar.barDragTarget = null    // re-enters, and returns at the null check
     }
 
     // Release and cancel look identical here, so an abandoned drag lands.
     function onBarDragSourceChanged() {
-      if (!root.bar || root.bar.barDragSource) return
+      if (!root.resolvedBar || root.resolvedBar.barDragSource) return
       var id = root.armedId
       var index = root.armedIndex
       root.armedId = ""
@@ -451,7 +466,7 @@ BarWidget {
 
 
   function mutate(change) {
-    var host = bar && bar.shell ? bar.shell : null
+    var host = resolvedBar && resolvedBar.shell ? resolvedBar.shell : null
     if (!host || typeof host.mutateShellConfig !== "function") return
     host.mutateShellConfig(function(config) {
       if (!Util.isPlainObject(config.bar) || !Util.isPlainObject(config.bar.layout)) return
@@ -467,9 +482,9 @@ BarWidget {
   }
 
   function entryOnBar(id) {
-    var layout = bar && bar.layoutConfig ? bar.layoutConfig : null
+    var layout = resolvedBar && resolvedBar.layoutConfig ? resolvedBar.layoutConfig : null
     if (!layout) return null
-    var sections = ["left", "center", "right"]
+    var sections = ["left", "centerBegin", "center", "centerEnd", "right", "tray"]
     for (var s = 0; s < sections.length; s++) {
       var list = layout[sections[s]]
       if (!list) continue
@@ -494,7 +509,7 @@ BarWidget {
   }
 
   readonly property bool configWriter: {
-    var peers = bar && typeof bar.moduleWidgets === "function" ? bar.moduleWidgets(moduleName) : []
+    var peers = resolvedBar && typeof resolvedBar.moduleWidgets === "function" ? resolvedBar.moduleWidgets(moduleName) : []
     return peers.length === 0 || peers[0] === root
   }
 
@@ -782,7 +797,7 @@ BarWidget {
 
     // Captured: during teardown `root` is gone before these destruction handlers run.
     readonly property var owner: root
-    readonly property var host: root.bar
+    readonly property var host: root.resolvedBar || root.bar
 
     required property var entry
     required property int position
@@ -805,14 +820,30 @@ BarWidget {
 
     // Reading `widgetRegistry` is what makes this re-evaluate when a plugin is
     // enabled, disabled, or reloaded from disk.
+    readonly property var registeredWidget: {
+      if (cell.custom) return null
+      var widgets = root.widgetRegistry
+      return widgets && widgets[cell.childId] ? widgets[cell.childId] : null
+    }
     readonly property var childComponent: {
       if (cell.customType === "command") return commandModule
       if (cell.customType === "qml") return null
-      var widgets = root.widgetRegistry
-      var registered = widgets && widgets[cell.childId] ? widgets[cell.childId] : null
-      return registered ? registered.component : null
+      return cell.registeredWidget ? cell.registeredWidget.component : null
     }
-    readonly property var childItem: cell.customType === "qml" ? qmlLoader.item : childLoader.item
+    // Omarchy 4.6+ only compiles bar widgets placed directly in bar.layout.*,
+    // leaving enabled hosted plugins registered with component === null.
+    // Fall back to loading the plugin's barWidget entry point by URL.
+    readonly property string pluginSourceUrl: {
+      if (!cell.registeredWidget || cell.childComponent !== null) return ""
+      var registry = root.pluginRegistry
+      if (!registry || typeof registry.entryPointUrl !== "function") return ""
+      var manifest = registry.installedPlugins ? registry.installedPlugins[cell.childId] : null
+      return manifest ? String(registry.entryPointUrl(manifest, "barWidget") || "") : ""
+    }
+    readonly property string loaderSource: cell.customType === "qml"
+      ? root.customSourceOf(cell.entry) : cell.pluginSourceUrl
+    readonly property bool useSourceLoader: cell.loaderSource !== ""
+    readonly property var childItem: cell.useSourceLoader ? qmlLoader.item : childLoader.item
     readonly property bool dragSource: root.draggingIndex === cell.index
 
     // Uninstalled: take up no room while the removal is written out.
@@ -855,14 +886,15 @@ BarWidget {
     // follows the theme. A readonly property cannot be rebound and keeps the
     // bar's colour.
     function paintForTheCard(item) {
-      if (!item || !root.bar) return
+      var b = root.resolvedBar
+      if (!item || !b) return
       // Only when the bar has moved off the theme colour. Rebinding replaces
       // the widget's own binding, so leave every widget alone when there is
       // nothing to correct.
-      if (Qt.colorEqual(root.bar.barForeground, root.hostedForeground)) return
+      if (Qt.colorEqual(b.barForeground, root.hostedForeground)) return
       if ("foreground" in item) {
         try {
-          if (Qt.colorEqual(item.foreground, root.bar.barForeground))
+          if (Qt.colorEqual(item.foreground, b.barForeground))
             item.foreground = Qt.binding(function() { return root.hostedForeground })
         } catch (e) {
         }
@@ -880,8 +912,9 @@ BarWidget {
     Loader {
       id: qmlLoader
       anchors.fill: parent
-      active: cell.customType === "qml"
-      source: cell.customType === "qml" ? root.customSourceOf(cell.entry) : ""
+      active: cell.useSourceLoader
+      source: cell.loaderSource
+      onVisibleChanged: if (visible) Qt.callLater(function() { cell.paintForTheCard(cell.childItem) })
       visible: root.revealProgress > 0.01
       opacity: cell.dragSource ? (root.draggingOutside ? 0.12 : 0.3) : 1.0
       onLoaded: {
@@ -889,12 +922,14 @@ BarWidget {
         Qt.callLater(cell.inject)
         Qt.callLater(function() { cell.paintForTheCard(cell.childItem) })
       }
+
+      Behavior on opacity { NumberAnimation { duration: Style.duration(90) } }
     }
 
     Loader {
       id: childLoader
       anchors.fill: parent
-      active: cell.customType !== "qml"
+      active: !cell.useSourceLoader
       sourceComponent: cell.childComponent
       // An icon loaded from a Component does not exist until the strip is
       // drawn, so catch it on the way in as well.
@@ -917,8 +952,8 @@ BarWidget {
     // Marks a child whose plugin is disabled.
     Text {
       anchors.centerIn: parent
-      visible: !cell.custom && cell.childComponent === null && !cell.uninstalled
-        && root.revealProgress > 0.01
+      visible: root.resolvedBar !== null && !cell.custom && cell.childComponent === null
+        && !cell.useSourceLoader && !cell.uninstalled && root.revealProgress > 0.01
       text: ""
       font.family: cell.host ? cell.host.fontFamily : Style.font.family
       font.pixelSize: Style.font.body
