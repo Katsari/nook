@@ -395,4 +395,27 @@ const makeConfig = () => ({
   assert.equal(drawn(config), "a,b,c,w.new", "a caret past the last entry appends")
 }
 
+// extended bar sections (centerBegin, centerEnd, tray)
+{
+  const config = {
+    bar: {
+      layout: {
+        left: [],
+        centerBegin: [{ id: "w.begin" }],
+        center: [],
+        centerEnd: [{ id: NOOK, items: [] }],
+        right: [],
+        tray: [],
+      },
+    },
+    plugins: [],
+  }
+  assert.equal(Layout.findDrawerEntry(config.bar.layout, NOOK).section, "centerEnd")
+  assert.equal(Layout.absorb(config, NOOK, "w.begin", -1), true)
+  same(config.bar.layout.centerBegin, [])
+  same(config.bar.layout.centerEnd[0].items, [{ id: "w.begin" }])
+  assert.equal(Layout.eject(config, NOOK, "w.begin", true), true)
+  same(config.bar.layout.centerEnd.map(e => Layout.entryIdOf(e)), [NOOK, "w.begin"])
+}
+
 console.log("layoutmodel.test.js: all assertions passed")

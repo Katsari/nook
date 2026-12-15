@@ -8,7 +8,7 @@
 // Functions that take one mutate it in place, matching mutateShellConfig, which
 // hands out a deep clone and persists whatever comes back.
 
-var SECTIONS = ["left", "center", "right"]
+var SECTIONS = ["left", "centerBegin", "center", "centerEnd", "right", "tray"]
 
 function isPlainObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value)
