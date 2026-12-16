@@ -271,7 +271,8 @@ ShellRoot {
         return
       }
       if (widget.facadeBar) return
-      if (widget.bar !== mockBar) return fail("adopted the wrong object")
+      if (widget.resolvedBar !== mockBar) return fail("adopted the wrong object")
+      if (widget.bar !== mockFacade) return fail("overwrote the scoped bar facade")
       if (facadeShell.writes !== 0) return fail("wrote config through the facade")
       mockShell.syncSettings()
       next()

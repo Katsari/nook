@@ -29,14 +29,13 @@ BarWidget {
   readonly property int animationDuration: settings && settings.duration !== undefined
     ? Math.max(0, Number(settings.duration)) : 180
 
-  // Omarchy 4.0.3 injects a PluginBarApi facade with no widget registry, drag
-  // state, or config writes. A first-party sibling still holds the real bar,
-  // so take it from there. The host reassigns the facade on any settings or
-  // registry change, hence onBarChanged.
-  readonly property bool facadeBar: bar !== null && bar !== undefined
+  // Keep Omarchy's scoped `bar` facade untouched; hold the adopted host bar in
+  // `adoptedBar` for Nook's own registry, slot, and drag state.
+  readonly property bool rawBarIsFacade: bar !== null && bar !== undefined
     && !("barWidgetRegistry" in bar)
   property var adoptedBar: null
-  readonly property var resolvedBar: !facadeBar ? bar : adoptedBar
+  readonly property var resolvedBar: !rawBarIsFacade ? bar : adoptedBar
+  readonly property bool facadeBar: rawBarIsFacade && adoptedBar === null
 
   function findHostBar(item) {
     if (!item) return null
@@ -54,10 +53,7 @@ BarWidget {
   function adoptHostBar() {
     if (!facadeBar) return
     var found = findHostBar(barWindow ? barWindow.contentItem : null)
-    if (found) {
-      adoptedBar = found
-      bar = found
-    }
+    if (found) adoptedBar = found
   }
 
   onBarChanged: {
@@ -856,6 +852,99 @@ BarWidget {
     // Captured: during teardown `root` is gone before these destruction handlers run.
     readonly property var owner: root
     readonly property var host: root.resolvedBar || root.bar
+    readonly property bool childFirstParty: !cell.custom && !!cell.registeredWidget
+      && !!cell.registeredWidget.metadata && cell.registeredWidget.metadata.firstParty === true
+    readonly property var childBar: cell.childFirstParty ? cell.host : childBarApi
+
+    PluginBarApi {
+      id: childBarApi
+      pluginId: cell.custom ? "bar-entry:" + cell.childId : cell.childId
+      moduleName: cell.childId
+      _showTooltip: function(target, text) { if (cell.host && cell.host.showTooltip) cell.host.showTooltip(target, text) }
+      _hideTooltip: function(target) { if (cell.host && cell.host.hideTooltip) cell.host.hideTooltip(target) }
+      _registerClickTarget: function(target) {
+        if (!cell.host) return
+        if (typeof cell.host.registerPluginClickTarget === "function")
+          cell.host.registerPluginClickTarget(childBarApi.pluginId, target)
+        else if (typeof cell.host.registerClickTarget === "function")
+          cell.host.registerClickTarget(target)
+      }
+      _unregisterClickTarget: function(target) {
+        if (!cell.host) return
+        if (typeof cell.host.unregisterPluginClickTarget === "function")
+          cell.host.unregisterPluginClickTarget(childBarApi.pluginId, target)
+        else if (typeof cell.host.unregisterClickTarget === "function")
+          cell.host.unregisterClickTarget(target)
+      }
+      _requestPopout: function(owner) {
+        if (!cell.host) return
+        if (typeof cell.host.requestPluginPopout === "function")
+          cell.host.requestPluginPopout(childBarApi.pluginId, owner)
+        else if (typeof cell.host.requestPopout === "function")
+          cell.host.requestPopout(owner)
+      }
+      _releasePopout: function(owner) {
+        if (!cell.host) return
+        if (typeof cell.host.releasePluginPopout === "function")
+          cell.host.releasePluginPopout(childBarApi.pluginId, owner)
+        else if (typeof cell.host.releasePopout === "function")
+          cell.host.releasePopout(owner)
+      }
+      _switchPanelFrom: function(owner, direction) {
+        return cell.host && typeof cell.host.switchPanelFrom === "function"
+          ? cell.host.switchPanelFrom(owner, direction) : false
+      }
+      _notePopoutCard: function(card) { if (cell.host && cell.host.notePopoutCard) cell.host.notePopoutCard(card) }
+      _popoutCardFor: function(owner) {
+        return cell.host && typeof cell.host.popoutCardFor === "function"
+          ? cell.host.popoutCardFor(owner) : null
+      }
+      _targetBelongsToWindow: function(target, window) {
+        return cell.host && typeof cell.host.targetBelongsToWindow === "function"
+          ? cell.host.targetBelongsToWindow(target, window) : false
+      }
+      _moduleWidgets: function(requestedId) {
+        return String(requestedId || "") === String(cell.childId || "")
+          && cell.host && typeof cell.host.moduleWidgets === "function"
+          ? cell.host.moduleWidgets(cell.childId) : []
+      }
+      _run: function(command) { if (cell.host && cell.host.run) cell.host.run(command) }
+    }
+
+    function syncChildBarApi() {
+      var b = cell.host
+      if (!b || cell.childFirstParty) return
+      var sh = b.shell || null
+      if (!cell.custom && sh && typeof sh.pluginShellForId === "function") {
+        childBarApi.shell = sh.pluginShellForId(cell.childId)
+      } else if (sh && typeof sh.pluginShellForBarEntry === "function") {
+        childBarApi.shell = sh.pluginShellForBarEntry(childBarApi.pluginId, cell.childId)
+      } else {
+        childBarApi.shell = null
+      }
+      if (typeof b.bindPluginBarApi === "function") {
+        b.bindPluginBarApi(childBarApi)
+      } else {
+        childBarApi.foreground = Qt.binding(function() { return b.foreground })
+        childBarApi.barForeground = Qt.binding(function() { return b.barForeground })
+        childBarApi.background = Qt.binding(function() { return b.background })
+        childBarApi.urgent = Qt.binding(function() { return b.urgent })
+        childBarApi.fontFamily = Qt.binding(function() { return b.fontFamily })
+        childBarApi.position = Qt.binding(function() { return b.position })
+        childBarApi.vertical = Qt.binding(function() { return b.vertical })
+        childBarApi.barSize = Qt.binding(function() { return b.barSize })
+        childBarApi.foregroundAnimationEnabled = Qt.binding(function() { return b.foregroundAnimationEnabled })
+      }
+    }
+
+    Connections {
+      target: !cell.childFirstParty && cell.host && typeof cell.host.syncPluginBarApiObjects === "function"
+        ? cell.host : null
+      ignoreUnknownSignals: true
+      function onActivePopoutChanged() { cell.host.syncPluginBarApiObjects(childBarApi) }
+      function onClickTargetsChanged() { cell.host.syncPluginBarApiObjects(childBarApi) }
+      function onLayoutConfigChanged() { cell.host.syncPluginBarApiObjects(childBarApi) }
+    }
 
     required property var entry
     required property int position
@@ -914,7 +1003,10 @@ BarWidget {
     width: implicitWidth
     height: implicitHeight
 
-    Component.onCompleted: root.setCell(cell.index, cell)
+    Component.onCompleted: {
+      cell.syncChildBarApi()
+      root.setCell(cell.index, cell)
+    }
     // A reused delegate never runs onCompleted again.
     onPositionChanged: root.setCell(cell.index, cell)
 
@@ -931,7 +1023,7 @@ BarWidget {
     function inject() {
       var target = childItem
       if (!target) return
-      if ("bar" in target) target.bar = cell.host
+      if ("bar" in target) target.bar = cell.childBar
       if ("entry" in target) target.entry = cell.plainEntry
       if ("moduleName" in target) target.moduleName = cell.childId
       if ("settings" in target) target.settings = cell.childSettings
@@ -962,7 +1054,9 @@ BarWidget {
     }
 
     onChildSettingsChanged: inject()
-    onHostChanged: inject()
+    onHostChanged: { syncChildBarApi(); inject() }
+    onChildFirstPartyChanged: { syncChildBarApi(); inject() }
+    onChildIdChanged: { syncChildBarApi(); inject() }
 
     property bool childOpen: childItem && childItem.opened === true
     onChildOpenChanged: root.noteChildOpen(!childOpen, childOpen)
