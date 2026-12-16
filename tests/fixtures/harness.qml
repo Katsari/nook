@@ -149,10 +149,20 @@ ShellRoot {
     property var barDragTarget: null
     property real barDragSceneX: 0
     property real barDragSceneY: 0
+    property var activePopout: null
+    property var recordedOwners: []
+    property var snapshotOwners: []
     // Empty peers make every instance the config writer.
     function moduleWidgets(_name) { return [] }
     function registerClickTarget(_target) {}
     function unregisterClickTarget(_target) {}
+    function registerPluginClickTarget(id, _target) { recordedOwners.push(String(id)) }
+    function unregisterPluginClickTarget(id, _target) { recordedOwners.push(String(id)) }
+    function requestPluginPopout(id, _owner) { recordedOwners.push(String(id)) }
+    function releasePluginPopout(id, _owner) { recordedOwners.push(String(id)) }
+    function pluginOwnsBarObject(id, _obj) { snapshotOwners.push(String(id)); return false }
+    function pluginClickTargets(id) { snapshotOwners.push(String(id)); return [] }
+    function publicLayoutConfig() { return ({}) }
     function showTooltip(_target, _text) {}
     function hideTooltip(_target) {}
   }
@@ -324,6 +334,47 @@ ShellRoot {
 
       mockBar.barForeground = mockBar.themeForeground
       mockBar.useTransparentForeground = false
+
+      // Mutating pluginId on a hosted widget's scoped facade must not change
+      // the owner identity passed to host callbacks or object snapshots.
+      var hostedApi = widget.cells[0].childBar
+      mockBar.recordedOwners = []
+      mockBar.snapshotOwners = []
+      hostedApi.pluginId = "spoofed.plugin"
+      if (hostedApi.pluginId !== "w.hosted")
+        return fail("hosted facade accepted spoofed pluginId: " + hostedApi.pluginId)
+      hostedApi.registerClickTarget(widget.cells[0])
+      hostedApi.unregisterClickTarget(widget.cells[0])
+      hostedApi.requestPopout(widget.cells[0])
+      hostedApi.releasePopout(widget.cells[0])
+      widget.cells[0].syncChildBarApiObjects()
+      if (mockBar.recordedOwners.join(",") !== "w.hosted,w.hosted,w.hosted,w.hosted")
+        return fail("callback owner spoofed: " + mockBar.recordedOwners.join(","))
+      if (mockBar.snapshotOwners.join(",") !== "w.hosted,w.hosted")
+        return fail("snapshot owner spoofed: " + mockBar.snapshotOwners.join(","))
+
+      // Verify reorder keeps cells[] and x positions in sync across multiple moves,
+      // and reorderTargetAt resolves adjacent and non-adjacent drops accurately.
+      widget.reorder(0, 2)
+      if (itemIds().join(",") !== "w.bar,w.hosted")
+        return fail("reorder(0,2) order: " + itemIds().join(","))
+      if (widget.cells[0].childId !== "w.bar" || widget.cells[1].childId !== "w.hosted")
+        return fail("cells[] out of sync after reorder: " + widget.cells[0].childId + "," + widget.cells[1].childId)
+      if (widget.cells[0].x !== 0 || widget.cells[1].x !== widget.cells[0].width)
+        return fail("cell x out of sync after reorder: " + widget.cells[0].x + "," + widget.cells[1].x)
+      var c0Start = widget.cells[0].mapToItem(null, 0, 0).x
+      var c1Start = widget.cells[1].mapToItem(null, 0, 0).x
+      if (widget.reorderTargetAt(c0Start + 2, 0) !== -1)
+        return fail("hovering dragged cell 0 did not return -1")
+      if (widget.reorderTargetAt(c1Start + 2, 0) !== 2)
+        return fail("dragging 0 onto left half of adjacent 1 did not target 2")
+      if (widget.reorderTargetAt(c0Start + widget.cells[0].width - 2, 1) !== 0)
+        return fail("dragging 1 onto right half of adjacent 0 did not target 0")
+      widget.reorder(1, 0)
+      if (itemIds().join(",") !== "w.hosted,w.bar"
+          || widget.cells[0].childId !== "w.hosted" || widget.cells[0].x !== 0)
+        return fail("reorder(1,0) failed to restore order and x")
+
       next()
     } else if (stage === 3) {
       // The reconcile timer fires 250ms after strandedIds changes.

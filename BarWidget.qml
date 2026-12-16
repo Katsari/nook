@@ -332,6 +332,15 @@ BarWidget {
     cells = next
   }
 
+  function cellOffset(pos) {
+    var offset = 0
+    for (var i = 0; i < pos && i < cells.length; i++) {
+      var c = cells[i]
+      if (c) offset += vertical ? c.height : c.width
+    }
+    return offset
+  }
+
   // `along` is a screen position on the bar axis, valid in either window.
   function insertionIndexAt(along) {
     for (var i = 0; i < cells.length; i++) {
@@ -343,6 +352,25 @@ BarWidget {
       if (along < middle) return i
     }
     return entries.length
+  }
+
+  // Use midpoint insertion everywhere except when it would land on a no-op
+  // beside `from`: once the pointer enters an immediate neighbor, move past it.
+  function reorderTargetAt(along, from) {
+    var target = insertionIndexAt(along)
+    if (target !== from && target !== from + 1) return target
+    for (var i = 0; i < cells.length; i++) {
+      var cell = cells[i]
+      if (!cell || cell.width <= 0 || cell.height <= 0) continue
+      var point = cell.mapToItem(null, 0, 0)
+      var start = vertical ? point.y : point.x
+      var end = start + (vertical ? cell.height : cell.width)
+      if (along >= start && along < end) {
+        if (i === from - 1) return i
+        if (i === from + 1) return i + 1
+      }
+    }
+    return -1
   }
 
   // Bar.qml commits its own reorder and knows nothing about drawers, so a drop
@@ -481,7 +509,8 @@ BarWidget {
 
   function updateChildDrag(scenePoint) {
     draggingOutside = draggedOntoBar(scenePoint)
-    caretIndex = draggingOutside ? -1 : insertionIndexAt(vertical ? scenePoint.y : scenePoint.x)
+    caretIndex = draggingOutside ? -1
+      : reorderTargetAt(vertical ? scenePoint.y : scenePoint.x, draggingIndex)
   }
 
   function endChildDrag() {
@@ -732,33 +761,17 @@ BarWidget {
         anchors.margins: root.cardPadding
         clip: true
 
-        Row {
-          id: itemsRow
-          visible: !root.vertical
-          spacing: 0
-          x: -root.scrollOffset
-          anchors.verticalCenter: parent.verticalCenter
+        Item {
+          id: itemsFlow
+          x: root.vertical ? 0 : -root.scrollOffset
+          y: root.vertical ? -root.scrollOffset : 0
+          implicitWidth: root.vertical ? root.barSize : root.cellOffset(root.entries.length)
+          implicitHeight: root.vertical ? root.cellOffset(root.entries.length) : root.barSize
+          width: implicitWidth
+          height: implicitHeight
 
           Repeater {
-            model: root.vertical ? 0 : entriesModel
-            DrawerItem {
-              required property string entryJson
-              required property int index
-              entry: JSON.parse(entryJson)
-              position: index
-            }
-          }
-        }
-
-        Column {
-          id: itemsColumn
-          visible: root.vertical
-          spacing: 0
-          y: -root.scrollOffset
-          anchors.horizontalCenter: parent.horizontalCenter
-
-          Repeater {
-            model: root.vertical ? entriesModel : 0
+            model: entriesModel
             DrawerItem {
               required property string entryJson
               required property int index
@@ -770,8 +783,6 @@ BarWidget {
 
         Rectangle {
           id: caretBar
-          // Hold the last valid index while fading out so `target === null` does
-          // not snap the caret to the trailing edge on release.
           property int lastIndex: 0
           readonly property int displayIndex: root.caretIndex >= 0 ? root.caretIndex : lastIndex
           Connections {
@@ -780,30 +791,15 @@ BarWidget {
               if (root.caretIndex >= 0) caretBar.lastIndex = root.caretIndex
             }
           }
-          readonly property var target: displayIndex >= 0 && displayIndex < root.cells.length
-            ? root.cells[displayIndex] : null
-          readonly property var trailing: root.cells.length > 0 ? root.cells[root.cells.length - 1] : null
-          readonly property var anchorCell: target ? target : trailing
-          readonly property bool atEnd: target === null
 
           visible: opacity > 0
-          opacity: root.caretIndex >= 0 && anchorCell ? 0.9 : 0
+          opacity: root.caretIndex >= 0 && root.entries.length > 0 ? 0.9 : 0
           color: Commons.Color.accent
           radius: Math.min(width, height) / 2
-          width: root.vertical ? (anchorCell ? anchorCell.width : 0) : Style.spacing.xs
-          height: root.vertical ? Style.spacing.xs : (anchorCell ? anchorCell.height : 0)
-          x: {
-            if (!anchorCell) return 0
-            var point = anchorCell.mapToItem(parent, 0, 0)
-            if (root.vertical) return point.x
-            return Math.round(point.x + (atEnd ? anchorCell.width : 0) - width / 2)
-          }
-          y: {
-            if (!anchorCell) return 0
-            var point = anchorCell.mapToItem(parent, 0, 0)
-            if (!root.vertical) return point.y
-            return Math.round(point.y + (atEnd ? anchorCell.height : 0) - height / 2)
-          }
+          width: root.vertical ? cardClip.width : Style.spacing.xs
+          height: root.vertical ? Style.spacing.xs : cardClip.height
+          x: root.vertical ? 0 : Math.round(root.cellOffset(displayIndex) - root.scrollOffset - width / 2)
+          y: root.vertical ? Math.round(root.cellOffset(displayIndex) - root.scrollOffset - height / 2) : 0
 
           Behavior on x { NumberAnimation { duration: Style.duration(90); easing.type: Easing.OutCubic } }
           Behavior on y { NumberAnimation { duration: Style.duration(90); easing.type: Easing.OutCubic } }
@@ -844,49 +840,49 @@ BarWidget {
     }
   }
 
-  readonly property var itemsFlow: vertical ? itemsColumn : itemsRow
-
   component DrawerItem: Item {
     id: cell
 
     // Captured: during teardown `root` is gone before these destruction handlers run.
     readonly property var owner: root
     readonly property var host: root.resolvedBar || root.bar
+    readonly property string ownerId: cell.custom ? "bar-entry:" + cell.childId : cell.childId
     readonly property bool childFirstParty: !cell.custom && !!cell.registeredWidget
       && !!cell.registeredWidget.metadata && cell.registeredWidget.metadata.firstParty === true
     readonly property var childBar: cell.childFirstParty ? cell.host : childBarApi
 
     PluginBarApi {
       id: childBarApi
-      pluginId: cell.custom ? "bar-entry:" + cell.childId : cell.childId
+      pluginId: cell.ownerId
       moduleName: cell.childId
+      onPluginIdChanged: if (pluginId !== cell.ownerId) pluginId = cell.ownerId
       _showTooltip: function(target, text) { if (cell.host && cell.host.showTooltip) cell.host.showTooltip(target, text) }
       _hideTooltip: function(target) { if (cell.host && cell.host.hideTooltip) cell.host.hideTooltip(target) }
       _registerClickTarget: function(target) {
         if (!cell.host) return
         if (typeof cell.host.registerPluginClickTarget === "function")
-          cell.host.registerPluginClickTarget(childBarApi.pluginId, target)
+          cell.host.registerPluginClickTarget(cell.ownerId, target)
         else if (typeof cell.host.registerClickTarget === "function")
           cell.host.registerClickTarget(target)
       }
       _unregisterClickTarget: function(target) {
         if (!cell.host) return
         if (typeof cell.host.unregisterPluginClickTarget === "function")
-          cell.host.unregisterPluginClickTarget(childBarApi.pluginId, target)
+          cell.host.unregisterPluginClickTarget(cell.ownerId, target)
         else if (typeof cell.host.unregisterClickTarget === "function")
           cell.host.unregisterClickTarget(target)
       }
       _requestPopout: function(owner) {
         if (!cell.host) return
         if (typeof cell.host.requestPluginPopout === "function")
-          cell.host.requestPluginPopout(childBarApi.pluginId, owner)
+          cell.host.requestPluginPopout(cell.ownerId, owner)
         else if (typeof cell.host.requestPopout === "function")
           cell.host.requestPopout(owner)
       }
       _releasePopout: function(owner) {
         if (!cell.host) return
         if (typeof cell.host.releasePluginPopout === "function")
-          cell.host.releasePluginPopout(childBarApi.pluginId, owner)
+          cell.host.releasePluginPopout(cell.ownerId, owner)
         else if (typeof cell.host.releasePopout === "function")
           cell.host.releasePopout(owner)
       }
@@ -911,6 +907,20 @@ BarWidget {
       _run: function(command) { if (cell.host && cell.host.run) cell.host.run(command) }
     }
 
+    function syncChildBarApiObjects() {
+      var b = cell.host
+      if (!b || cell.childFirstParty) return
+      var id = cell.ownerId
+      if (typeof b.pluginOwnsBarObject === "function") {
+        childBarApi.activePopout = b.pluginOwnsBarObject(id, b.activePopout)
+          ? b.activePopout : (b.activePopout ? childBarApi.foreignPopoutMarker : null)
+      }
+      if (typeof b.pluginClickTargets === "function")
+        childBarApi.clickTargets = b.pluginClickTargets(id)
+      if (typeof b.publicLayoutConfig === "function")
+        childBarApi.layoutConfig = b.publicLayoutConfig()
+    }
+
     function syncChildBarApi() {
       var b = cell.host
       if (!b || cell.childFirstParty) return
@@ -918,7 +928,7 @@ BarWidget {
       if (!cell.custom && sh && typeof sh.pluginShellForId === "function") {
         childBarApi.shell = sh.pluginShellForId(cell.childId)
       } else if (sh && typeof sh.pluginShellForBarEntry === "function") {
-        childBarApi.shell = sh.pluginShellForBarEntry(childBarApi.pluginId, cell.childId)
+        childBarApi.shell = sh.pluginShellForBarEntry(cell.ownerId, cell.childId)
       } else {
         childBarApi.shell = null
       }
@@ -935,15 +945,15 @@ BarWidget {
         childBarApi.barSize = Qt.binding(function() { return b.barSize })
         childBarApi.foregroundAnimationEnabled = Qt.binding(function() { return b.foregroundAnimationEnabled })
       }
+      cell.syncChildBarApiObjects()
     }
 
     Connections {
-      target: !cell.childFirstParty && cell.host && typeof cell.host.syncPluginBarApiObjects === "function"
-        ? cell.host : null
+      target: !cell.childFirstParty && cell.host ? cell.host : null
       ignoreUnknownSignals: true
-      function onActivePopoutChanged() { cell.host.syncPluginBarApiObjects(childBarApi) }
-      function onClickTargetsChanged() { cell.host.syncPluginBarApiObjects(childBarApi) }
-      function onLayoutConfigChanged() { cell.host.syncPluginBarApiObjects(childBarApi) }
+      function onActivePopoutChanged() { cell.syncChildBarApiObjects() }
+      function onClickTargetsChanged() { cell.syncChildBarApiObjects() }
+      function onLayoutConfigChanged() { cell.syncChildBarApiObjects() }
     }
 
     required property var entry
@@ -970,7 +980,8 @@ BarWidget {
     readonly property var registeredWidget: {
       if (cell.custom) return null
       var widgets = root.widgetRegistry
-      return widgets && widgets[cell.childId] ? widgets[cell.childId] : null
+      return widgets && Object.prototype.hasOwnProperty.call(widgets, cell.childId)
+        ? widgets[cell.childId] : null
     }
     readonly property var childComponent: {
       if (cell.customType === "command") return commandModule
@@ -984,7 +995,9 @@ BarWidget {
       if (!cell.registeredWidget || cell.childComponent !== null) return ""
       var registry = root.pluginRegistry
       if (!registry || typeof registry.entryPointUrl !== "function") return ""
-      var manifest = registry.installedPlugins ? registry.installedPlugins[cell.childId] : null
+      var manifest = registry.installedPlugins
+        && Object.prototype.hasOwnProperty.call(registry.installedPlugins, cell.childId)
+        ? registry.installedPlugins[cell.childId] : null
       return manifest ? String(registry.entryPointUrl(manifest, "barWidget") || "") : ""
     }
     readonly property string loaderSource: cell.customType === "qml"
@@ -1002,13 +1015,14 @@ BarWidget {
       : (childItem ? childItem.implicitHeight : Style.bar.iconSlot)
     width: implicitWidth
     height: implicitHeight
+    x: root.vertical ? Math.round((root.barSize - width) / 2) : root.cellOffset(position)
+    y: root.vertical ? root.cellOffset(position) : Math.round((root.barSize - height) / 2)
 
     Component.onCompleted: {
       cell.syncChildBarApi()
-      root.setCell(cell.index, cell)
+      root.setCell(position, cell)
     }
-    // A reused delegate never runs onCompleted again.
-    onPositionChanged: root.setCell(cell.index, cell)
+    onPositionChanged: root.setCell(position, cell)
 
     // QML hands back an error object, not null, for a parent that is already gone,
     // so a plain truth test is not enough to know the call is safe.
@@ -1104,6 +1118,7 @@ BarWidget {
     // Marks a child whose plugin is disabled.
     Text {
       anchors.centerIn: parent
+      textFormat: Text.PlainText
       visible: root.resolvedBar !== null && !cell.custom && cell.childComponent === null
         && !cell.useSourceLoader && !cell.uninstalled && root.revealProgress > 0.01
       text: ""
