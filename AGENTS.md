@@ -4,9 +4,9 @@ Before changing Nook, read the `omarchy-make-plugin` and `omarchy` skills if the
 
 ## Things to know before editing
 
-- **Host bar access:** Omarchy gives third-party widgets a restricted `PluginBarApi` facade instead of the real bar. `BarWidget.qml` recovers the real bar from a first-party sibling and keeps it in `resolvedBar`. Use `resolvedBar` (not `bar`) when reading the widget registry, slots, drag state, or shell config.
+- **Host bar access:** Omarchy gives third-party widgets a restricted `PluginBarApi` facade instead of the real bar. `BarWidget.qml` recovers the real bar from a first-party sibling and keeps it in `resolvedBar`. Use `resolvedBar` (not `bar`) when reading the widget registry, slots, drag state, or shell config. Never pass `resolvedBar` to hosted third-party or custom widgets; give them `childBarApi` scoped to `cell.ownerId` instead.
 - **Pure JS model:** Keep `LayoutModel.js` free of QML APIs so `node tests/layoutmodel.test.js` can run it directly. Any `Layout.*` helper called from `BarWidget.qml` must be defined there.
-- **Keeping hosted widgets alive:** When updating drawer items, sync changes into a `ListModel` rather than replacing a `Repeater`'s JS array model wholesale, otherwise every hosted widget gets destroyed and reloaded.
+- **Keeping hosted widgets alive:** When updating drawer items, sync changes into a `ListModel` rather than replacing a `Repeater`'s JS array model wholesale, otherwise every hosted widget gets destroyed and reloaded. Position delegates via `cellOffset(position)` rather than a Qt `Row` or `Column`, which do not re-layout on `ListModel.move()`.
 
 ## Testing
 
